@@ -39,6 +39,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import javax.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
@@ -181,6 +182,7 @@ public class RoofRemovalPlugin extends Plugin
 	private void updateRenderSettings()
 	{
 		roofRenderSettings.setHiddenOpacity(Ints.constrainToRange(config.roofOpacity(), 0, 100) / 100f);
+		roofRenderSettings.setRestoreDelay(TimeUnit.SECONDS.toMillis(Math.max(0, config.restoreDelay())));
 	}
 
 	private int buildRoofRemovalFlags()

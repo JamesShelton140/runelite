@@ -126,4 +126,18 @@ public interface RoofRemovalConfig extends Config
 	{
 		return 0;
 	}
+
+	@Units(Units.SECONDS)
+	@ConfigItem(
+		keyName = "restoreDelay",
+		name = "Restore delay",
+		description = "How long roofs stay removed after they no longer need to be. 0s restores them immediately.<br>"
+			+ "Requires the GPU plugin.",
+		section = appearanceSection,
+		position = 1
+	)
+	default int restoreDelay()
+	{
+		return 0;
+	}
 }

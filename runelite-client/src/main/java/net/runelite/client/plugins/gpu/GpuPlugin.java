@@ -40,6 +40,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import javax.inject.Inject;
 import javax.swing.SwingUtilities;
 import lombok.extern.slf4j.Slf4j;
@@ -51,6 +52,7 @@ import net.runelite.api.GameObject;
 import net.runelite.api.GameState;
 import net.runelite.api.Model;
 import net.runelite.api.Perspective;
+import net.runelite.api.Point;
 import net.runelite.api.Projection;
 import net.runelite.api.Renderable;
 import net.runelite.api.Scene;
@@ -201,7 +203,8 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 
 		private int cameraX, cameraY, cameraZ;
 		private int minLevel, level, maxLevel;
-		private Map<Integer, Float> roofOpacities; // opacity of each roof which is not fully visible
+		private final RoofOpacityTracker roofOpacityTracker = new RoofOpacityTracker();
+		private Map<Integer, Float> roofOpacities = Map.of(); // opacity of each roof which is not fully visible
 
 		SceneContext(int sizeX, int sizeZ)
 		{
@@ -253,6 +256,7 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 	private SceneContext[] subs;
 	private Zone[][] nextZones;
 	private Map<Integer, Integer> nextRoofChanges;
+	private Map<Integer, Integer> nextRoofIds;
 
 	// Uniforms
 	private int uniUseFog;
@@ -860,7 +864,8 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 		ctx.minLevel = minLevel;
 		ctx.level = level;
 		ctx.maxLevel = maxLevel;
-		ctx.roofOpacities = computeRoofOpacities(hideRoofIds);
+		ctx.roofOpacities = ctx.roofOpacityTracker.update(hideRoofIds, roofRenderSettings.getHiddenOpacity(),
+			TimeUnit.MILLISECONDS.toNanos(roofRenderSettings.getRestoreDelay()), System.nanoTime());
 
 		if (scene.getWorldViewId() == WorldView.TOPLEVEL)
 		{
@@ -880,22 +885,6 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 			glUniformMatrix4fv(uniEntityProj, false, ctx.projection);
 			glUniform4i(uniEntityTint, scene.getOverrideHue(), scene.getOverrideSaturation(), scene.getOverrideLuminance(), scene.getOverrideAmount());
 		}
-	}
-
-	private Map<Integer, Float> computeRoofOpacities(Set<Integer> hideRoofIds)
-	{
-		float opacity = roofRenderSettings.getHiddenOpacity();
-		if (hideRoofIds.isEmpty() || opacity >= 1f)
-		{
-			return Map.of();
-		}
-
-		Map<Integer, Float> opacities = new HashMap<>();
-		for (int id : hideRoofIds)
-		{
-			opacities.put(id, opacity);
-		}
-		return opacities;
 	}
 
 	private void preSceneDrawToplevel(Scene scene,
@@ -1252,6 +1241,11 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 			return;
 		}
 
+		if (isUnderRestoringRoof(ctx, scene, tileObject, x, z))
+		{
+			return;
+		}
+
 		int size = m.getFaceCount() * 3 * VAO.VERT_SIZE;
 		if (m.getFaceTransparencies() == null)
 		{
@@ -1308,6 +1302,50 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 				zone.addTempAlphaModel(a.vao, start, end, plane, x & 1023, y, z & 1023);
 			}
 		}
+	}
+
+	/**
+	 * Check if a dynamic object is part of a roof which isn't fully visible. The client already skips dynamic objects
+	 * on roofs which are currently hidden, using this same logic, but doesn't know about roofs waiting to be restored.
+	 */
+	private static boolean isUnderRestoringRoof(SceneContext ctx, Scene scene, TileObject tileObject, int x, int z)
+	{
+		int plane = tileObject.getPlane();
+		if (ctx.roofOpacities.isEmpty() || plane <= ctx.level)
+		{
+			return false;
+		}
+
+		int offset = scene.getWorldViewId() == WorldView.TOPLEVEL ? SCENE_OFFSET : 0;
+		int minX = (x >> 7) + offset, minZ = (z >> 7) + offset;
+		int maxX = minX, maxZ = minZ;
+		if (tileObject instanceof GameObject)
+		{
+			Point min = ((GameObject) tileObject).getSceneMinLocation();
+			Point max = ((GameObject) tileObject).getSceneMaxLocation();
+			minX = min.getX() + offset;
+			minZ = min.getY() + offset;
+			maxX = max.getX() + offset;
+			maxZ = max.getY() + offset;
+		}
+
+		byte[][][] settings = scene.getExtendedTileSettings();
+		int[][][] roofs = scene.getRoofs();
+		boolean bridge = (settings[1][minX][minZ] & Constants.TILE_FLAG_BRIDGE) != 0;
+		int mapLevel = Math.min(bridge ? plane + 1 : plane, Constants.MAX_Z - 1);
+		boolean underRoof = false;
+		for (int tx = minX; tx <= maxX; ++tx)
+		{
+			for (int tz = minZ; tz <= maxZ; ++tz)
+			{
+				if ((settings[mapLevel][tx][tz] & Constants.TILE_FLAG_VIS_BELOW) != 0)
+				{
+					return false;
+				}
+				underRoof |= ctx.roofOpacities.containsKey(roofs[plane][tx][tz]);
+			}
+		}
+		return underRoof;
 	}
 
 	@Override
@@ -1735,6 +1773,7 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 			}
 			nextZones = null;
 			nextRoofChanges = null;
+			nextRoofIds = null;
 		}
 
 		SceneContext ctx = root;
@@ -1757,6 +1796,7 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 		}
 
 		Map<Integer, Integer> roofChanges = new HashMap<>();
+		Map<Integer, Integer> roofIds = new HashMap<>();
 
 		// find zones which overlap and copy them
 		Zone[][] newZones = new Zone[SCENE_ZONES][SCENE_ZONES];
@@ -1769,6 +1809,7 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 
 			int[][][] prids = prev.getRoofs();
 			int[][][] nrids = scene.getRoofs();
+			mapRoofIds(prids, nrids, dx << 3, dy << 3, roofIds);
 
 			for (int x = 0; x < SCENE_ZONES; ++x)
 			{
@@ -1964,6 +2005,30 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 
 		nextZones = newZones;
 		nextRoofChanges = roofChanges;
+		nextRoofIds = roofIds;
+	}
+
+	/**
+	 * Build a mapping of old -> new roof ids. Unlike the mapping used for reusing zones, this includes roofs
+	 * which are only in zones that can't be reused.
+	 */
+	private static void mapRoofIds(int[][][] prev, int[][][] next, int dx, int dz, Map<Integer, Integer> roofIds)
+	{
+		for (int level = 0; level < next.length; ++level)
+		{
+			for (int x = Math.max(0, -dx); x < Math.min(Constants.EXTENDED_SCENE_SIZE, Constants.EXTENDED_SCENE_SIZE - dx); ++x)
+			{
+				for (int z = Math.max(0, -dz); z < Math.min(Constants.EXTENDED_SCENE_SIZE, Constants.EXTENDED_SCENE_SIZE - dz); ++z)
+				{
+					int prid = prev[level][x + dx][z + dz];
+					int nrid = next[level][x][z];
+					if (prid > 0 && nrid > 0)
+					{
+						roofIds.putIfAbsent(prid, nrid);
+					}
+				}
+			}
+		}
 	}
 
 	private static boolean canReuse(Zone[][] zones, int zx, int zz)
@@ -2121,6 +2186,9 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 			}
 		}
 		nextRoofChanges = null;
+
+		ctx.roofOpacityTracker.remap(nextRoofIds);
+		nextRoofIds = null;
 
 		ctx.zones = nextZones;
 		nextZones = null;

@@ -42,8 +42,14 @@ public class RoofRenderSettings
 	 */
 	private volatile float hiddenOpacity;
 
+	/**
+	 * Time in milliseconds until a roof is restored after it is no longer hidden.
+	 */
+	private volatile long restoreDelay;
+
 	public void reset()
 	{
 		hiddenOpacity = 0f;
+		restoreDelay = 0L;
 	}
 }
