@@ -41,10 +41,11 @@ class RoofOpacityTracker
 	 * @param hiddenRoofIds roofs which are currently hidden
 	 * @param hiddenOpacity opacity of hidden roofs
 	 * @param restoreDelay  time in ns until a roof is restored after it was last hidden
+	 * @param fadeIn        whether to fade from hiddenOpacity to fully visible during the restore delay
 	 * @param now           current time in ns
 	 * @return the opacity of each roof which is not fully visible
 	 */
-	Map<Integer, Float> update(Set<Integer> hiddenRoofIds, float hiddenOpacity, long restoreDelay, long now)
+	Map<Integer, Float> update(Set<Integer> hiddenRoofIds, float hiddenOpacity, long restoreDelay, boolean fadeIn, long now)
 	{
 		if (restoreDelay <= 0L || hiddenOpacity >= 1f)
 		{
@@ -77,7 +78,8 @@ class RoofOpacityTracker
 				continue;
 			}
 
-			opacities.put(entry.getKey(), hiddenOpacity);
+			float progress = fadeIn ? (float) elapsed / restoreDelay : 0f;
+			opacities.put(entry.getKey(), hiddenOpacity + (1f - hiddenOpacity) * progress);
 		}
 		return opacities;
 	}

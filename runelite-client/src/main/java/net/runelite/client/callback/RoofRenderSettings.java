@@ -47,9 +47,15 @@ public class RoofRenderSettings
 	 */
 	private volatile long restoreDelay;
 
+	/**
+	 * Whether roofs linearly fade from the hidden opacity to fully visible during the restore delay.
+	 */
+	private volatile boolean fadeIn;
+
 	public void reset()
 	{
 		hiddenOpacity = 0f;
 		restoreDelay = 0L;
+		fadeIn = false;
 	}
 }

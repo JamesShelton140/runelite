@@ -140,4 +140,17 @@ public interface RoofRemovalConfig extends Config
 	{
 		return 0;
 	}
+
+	@ConfigItem(
+		keyName = "fadeIn",
+		name = "Fade in",
+		description = "Gradually fade roofs from the roof opacity to fully visible over the restore delay,<br>"
+			+ "instead of restoring them all at once at the end of it. Requires the GPU plugin.",
+		section = appearanceSection,
+		position = 2
+	)
+	default boolean fadeIn()
+	{
+		return false;
+	}
 }

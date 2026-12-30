@@ -865,7 +865,7 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 		ctx.level = level;
 		ctx.maxLevel = maxLevel;
 		ctx.roofOpacities = ctx.roofOpacityTracker.update(hideRoofIds, roofRenderSettings.getHiddenOpacity(),
-			TimeUnit.MILLISECONDS.toNanos(roofRenderSettings.getRestoreDelay()), System.nanoTime());
+			TimeUnit.MILLISECONDS.toNanos(roofRenderSettings.getRestoreDelay()), roofRenderSettings.isFadeIn(), System.nanoTime());
 
 		if (scene.getWorldViewId() == WorldView.TOPLEVEL)
 		{

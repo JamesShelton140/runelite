@@ -183,6 +183,7 @@ public class RoofRemovalPlugin extends Plugin
 	{
 		roofRenderSettings.setHiddenOpacity(Ints.constrainToRange(config.roofOpacity(), 0, 100) / 100f);
 		roofRenderSettings.setRestoreDelay(TimeUnit.SECONDS.toMillis(Math.max(0, config.restoreDelay())));
+		roofRenderSettings.setFadeIn(config.fadeIn());
 	}
 
 	private int buildRoofRemovalFlags()
