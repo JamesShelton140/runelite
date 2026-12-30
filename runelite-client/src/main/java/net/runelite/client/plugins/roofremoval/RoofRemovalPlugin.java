@@ -54,7 +54,6 @@ import net.runelite.api.Tile;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.PreMapLoad;
 import net.runelite.client.callback.ClientThread;
-import net.runelite.client.callback.RoofRenderSettings;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;

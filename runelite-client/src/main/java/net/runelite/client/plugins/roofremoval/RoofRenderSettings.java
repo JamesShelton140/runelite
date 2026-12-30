@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026, JamesShelton140
+ * Copyright (c) 2026, JamesShelton140 <jshelton140@gmail.com>
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -22,7 +22,7 @@
  * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-package net.runelite.client.callback;
+package net.runelite.client.plugins.roofremoval;
 
 import javax.inject.Singleton;
 import lombok.Getter;

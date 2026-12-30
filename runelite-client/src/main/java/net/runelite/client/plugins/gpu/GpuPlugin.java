@@ -68,7 +68,7 @@ import net.runelite.api.events.PostClientTick;
 import net.runelite.api.hooks.DrawCallbacks;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.callback.RenderCallbackManager;
-import net.runelite.client.callback.RoofRenderSettings;
+import net.runelite.client.plugins.roofremoval.RoofRenderSettings;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
