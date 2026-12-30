@@ -55,6 +55,7 @@ layout(std140) uniform uniforms {
 uniform mat4 worldProj;
 uniform mat4 entityProj;
 uniform ivec4 entityTint;
+uniform float opacity;
 uniform float brightness;
 uniform int useFog;
 uniform int fogDepth;
@@ -98,7 +99,7 @@ void main() {
 #ifdef BIAS_DEBUG
   fColor = vec4(clamp(bias, 0, 12) / 12.0, 0.0, 0.0, 1.0);
 #else
-  fColor = vec4(rgb, 1.f - a);
+  fColor = vec4(rgb, (1.f - a) * opacity);
 #endif
 
   fTextureId = tex.x;  // the texture id + 1

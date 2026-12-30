@@ -32,7 +32,6 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
-import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Model;
@@ -42,6 +41,7 @@ import net.runelite.api.WorldView;
 import static net.runelite.client.plugins.gpu.ModelUploader.MAX_DIAMETER;
 import static net.runelite.client.plugins.gpu.ModelUploader.MAX_VERTEX_COUNT;
 import static net.runelite.client.plugins.gpu.GpuPlugin.uniBase;
+import static net.runelite.client.plugins.gpu.GpuPlugin.uniOpacity;
 import org.lwjgl.BufferUtils;
 import static org.lwjgl.opengl.GL33C.*;
 
@@ -213,7 +213,7 @@ class Zone
 		}
 	}
 
-	void renderOpaque(int zx, int zz, int minLevel, int currentLevel, int maxLevel, Set<Integer> hiddenRoofIds)
+	void renderOpaque(int zx, int zz, int minLevel, int currentLevel, int maxLevel, Map<Integer, Float> roofOpacities)
 	{
 		drawOff.clear();
 		drawEnd.clear();
@@ -224,7 +224,7 @@ class Zone
 			int[] roofStart = this.roofStart[level];
 			int[] roofEnd = this.roofEnd[level];
 
-			if (rids.length == 0 || hiddenRoofIds.isEmpty() || level <= currentLevel)
+			if (rids.length == 0 || roofOpacities.isEmpty() || level <= currentLevel)
 			{
 				// draw the whole level
 				int start = level == 0 ? 0 : this.levelOffsets[level - 1];
@@ -236,7 +236,7 @@ class Zone
 			for (int roofIdx = 0; roofIdx < rids.length; ++roofIdx)
 			{
 				int rid = rids[roofIdx];
-				if (rid > 0 && !hiddenRoofIds.contains(rid))
+				if (rid > 0 && !roofOpacities.containsKey(rid))
 				{
 					// draw the roof
 					assert roofEnd[roofIdx] >= roofStart[roofIdx];
@@ -270,6 +270,68 @@ class Zone
 			glBindVertexArray(glVao);
 			glMultiDrawArrays(GL_TRIANGLES, drawOff, drawEnd);
 		}
+	}
+
+	/**
+	 * Draw the opaque geometry of the translucent roofs on a level. This has to be drawn with the alpha geometry,
+	 * after everything opaque, so that whatever is below the roof is visible through it.
+	 */
+	void renderTranslucentRoofs(int zx, int zz, int minLevel, int currentLevel, int maxLevel, int level, Map<Integer, Float> roofOpacities)
+	{
+		if (roofOpacities.isEmpty() || level <= currentLevel || level < minLevel || level > maxLevel)
+		{
+			return;
+		}
+
+		int[] rids = this.rids[level];
+		int[] roofStart = this.roofStart[level];
+		int[] roofEnd = this.roofEnd[level];
+
+		drawOff.clear();
+		drawEnd.clear();
+		for (int roofIdx = 0; roofIdx < rids.length; ++roofIdx)
+		{
+			if (rids[roofIdx] > 0 && roofOpacities.getOrDefault(rids[roofIdx], 0f) > 0f)
+			{
+				pushRange(roofStart[roofIdx], roofEnd[roofIdx]);
+			}
+		}
+		convertForDraw(VERT_SIZE);
+
+		if (drawOff.limit() == 0)
+		{
+			return;
+		}
+
+		glUniform3i(uniBase, zx << 10, 0, zz << 10);
+		glBindVertexArray(glVao);
+
+		// The geometry isn't sorted, so first draw only the depth, and then only blend the faces nearest to the camera
+		glColorMask(false, false, false, false);
+		glMultiDrawArrays(GL_TRIANGLES, drawOff, drawEnd);
+		glColorMask(true, true, true, true);
+
+		glDepthMask(false);
+		glDepthFunc(GL_EQUAL);
+		for (int roofIdx = 0; roofIdx < rids.length; ++roofIdx)
+		{
+			if (rids[roofIdx] <= 0)
+			{
+				continue;
+			}
+
+			float opacity = roofOpacities.getOrDefault(rids[roofIdx], 0f);
+			if (opacity > 0f)
+			{
+				int start = roofStart[roofIdx] / (VERT_SIZE >> 2);
+				int end = roofEnd[roofIdx] / (VERT_SIZE >> 2);
+				glUniform1f(uniOpacity, opacity);
+				glDrawArrays(GL_TRIANGLES, start, end - start);
+			}
+		}
+		glUniform1f(uniOpacity, 1f);
+		glDepthFunc(GL_GREATER);
+		glDepthMask(true);
 	}
 
 	private static void pushRange(int start, int end)
@@ -479,6 +541,7 @@ class Zone
 	private static int lastDrawMode;
 	private static int lastVao;
 	private static int lastzx, lastzz;
+	private static float lastOpacity;
 
 	private static int elementBufferId;
 
@@ -527,7 +590,7 @@ class Zone
 		alphaModels.sort(alphaModelComparator);
 	}
 
-	void renderAlpha(ModelUploader mu, int zx, int zz, int cyaw, int cpitch, int minLevel, int currentLevel, int maxLevel, int level, Set<Integer> hiddenRoofIds, boolean useStaticUnsorted)
+	void renderAlpha(ModelUploader mu, int zx, int zz, int cyaw, int cpitch, int minLevel, int currentLevel, int maxLevel, int level, Map<Integer, Float> roofOpacities, boolean useStaticUnsorted)
 	{
 		drawOff.clear();
 		drawEnd.clear();
@@ -535,6 +598,7 @@ class Zone
 		lastDrawMode = lastVao = 0;
 		lastzx = zx;
 		lastzz = zz;
+		lastOpacity = 1f;
 
 		int yawsin = Perspective.SINE14[cyaw];
 		int yawcos = Perspective.COSINE14[cyaw];
@@ -549,21 +613,20 @@ class Zone
 				continue;
 			}
 
-			boolean ok = false;
-			if (level >= minLevel && level <= maxLevel)
+			if (level < minLevel || level > maxLevel)
 			{
-				if (level <= currentLevel || !hiddenRoofIds.contains((int) m.rid))
-				{
-					ok = true;
-				}
+				continue;
 			}
-			if (!ok)
+
+			float opacity = level <= currentLevel ? 1f : roofOpacities.getOrDefault((int) m.rid, 1f);
+			if (opacity <= 0f)
 			{
 				continue;
 			}
 
 			if (lastVao != m.vao
 				|| lastzx != (zx - m.zofx) || lastzz != (zz - m.zofz)
+				|| lastOpacity != opacity
 			)
 			{
 				flush();
@@ -572,6 +635,7 @@ class Zone
 			lastVao = m.vao;
 			lastzx = zx - m.zofx;
 			lastzz = zz - m.zofz;
+			lastOpacity = opacity;
 
 			if (m.isTemp())
 			{
@@ -658,6 +722,20 @@ class Zone
 	}
 
 	private void flush()
+	{
+		if (lastOpacity != 1f)
+		{
+			glUniform1f(uniOpacity, lastOpacity);
+			flushDraws();
+			glUniform1f(uniOpacity, 1f);
+		}
+		else
+		{
+			flushDraws();
+		}
+	}
+
+	private void flushDraws()
 	{
 		if (lastDrawMode == TEMP)
 		{

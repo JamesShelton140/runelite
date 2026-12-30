@@ -25,6 +25,7 @@
 package net.runelite.client.plugins.roofremoval;
 
 import com.google.common.base.Stopwatch;
+import com.google.common.primitives.Ints;
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
 import com.google.inject.Provides;
@@ -52,6 +53,7 @@ import net.runelite.api.Tile;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.PreMapLoad;
 import net.runelite.client.callback.ClientThread;
+import net.runelite.client.callback.RoofRenderSettings;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
@@ -88,6 +90,9 @@ public class RoofRemovalPlugin extends Plugin
 	@Inject
 	private RoofRemovalConfig config;
 
+	@Inject
+	private RoofRenderSettings roofRenderSettings;
+
 	private final Map<Integer, long[]> overrides = new HashMap<>();
 	private final Set<Integer> configOverrideRegions = new HashSet<>();
 
@@ -102,6 +107,7 @@ public class RoofRemovalPlugin extends Plugin
 	{
 		buildConfigOverrides();
 		loadRoofOverrides();
+		updateRenderSettings();
 		clientThread.invoke(() ->
 		{
 			Scene scene = client.getScene();
@@ -125,6 +131,7 @@ public class RoofRemovalPlugin extends Plugin
 	public void shutDown()
 	{
 		overrides.clear();
+		roofRenderSettings.reset();
 		clientThread.invoke(() ->
 		{
 			client.getScene().setRoofRemovalMode(0);
@@ -165,6 +172,15 @@ public class RoofRemovalPlugin extends Plugin
 				}
 			});
 		}
+		else
+		{
+			updateRenderSettings();
+		}
+	}
+
+	private void updateRenderSettings()
+	{
+		roofRenderSettings.setHiddenOpacity(Ints.constrainToRange(config.roofOpacity(), 0, 100) / 100f);
 	}
 
 	private int buildRoofRemovalFlags()

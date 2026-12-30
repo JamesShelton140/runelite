@@ -64,6 +64,7 @@ import net.runelite.api.events.PostClientTick;
 import net.runelite.api.hooks.DrawCallbacks;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.callback.RenderCallbackManager;
+import net.runelite.client.callback.RoofRenderSettings;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
@@ -133,6 +134,9 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 	@Inject
 	private RenderCallbackManager renderCallbackManager;
 
+	@Inject
+	private RoofRenderSettings roofRenderSettings;
+
 	private Canvas canvas;
 	private AWTContext awtContext;
 	private Callback debugCallback;
@@ -197,7 +201,7 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 
 		private int cameraX, cameraY, cameraZ;
 		private int minLevel, level, maxLevel;
-		private Set<Integer> hideRoofIds;
+		private Map<Integer, Float> roofOpacities; // opacity of each roof which is not fully visible
 
 		SceneContext(int sizeX, int sizeZ)
 		{
@@ -260,6 +264,7 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 	private int uniWorldProj;
 	static int uniEntityProj;
 	static int uniEntityTint;
+	static int uniOpacity;
 	private int uniBrightness;
 	private int uniTex;
 	private int uniTexSourceDimensions;
@@ -624,6 +629,7 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 		uniWorldProj = glGetUniformLocation(glProgram, "worldProj");
 		uniEntityProj = glGetUniformLocation(glProgram, "entityProj");
 		uniEntityTint = glGetUniformLocation(glProgram, "entityTint");
+		uniOpacity = glGetUniformLocation(glProgram, "opacity");
 		uniSmoothBanding = glGetUniformLocation(glProgram, "smoothBanding");
 		uniBrightness = glGetUniformLocation(glProgram, "brightness");
 		uniUseFog = glGetUniformLocation(glProgram, "useFog");
@@ -854,7 +860,7 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 		ctx.minLevel = minLevel;
 		ctx.level = level;
 		ctx.maxLevel = maxLevel;
-		ctx.hideRoofIds = hideRoofIds;
+		ctx.roofOpacities = computeRoofOpacities(hideRoofIds);
 
 		if (scene.getWorldViewId() == WorldView.TOPLEVEL)
 		{
@@ -874,6 +880,22 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 			glUniformMatrix4fv(uniEntityProj, false, ctx.projection);
 			glUniform4i(uniEntityTint, scene.getOverrideHue(), scene.getOverrideSaturation(), scene.getOverrideLuminance(), scene.getOverrideAmount());
 		}
+	}
+
+	private Map<Integer, Float> computeRoofOpacities(Set<Integer> hideRoofIds)
+	{
+		float opacity = roofRenderSettings.getHiddenOpacity();
+		if (hideRoofIds.isEmpty() || opacity >= 1f)
+		{
+			return Map.of();
+		}
+
+		Map<Integer, Float> opacities = new HashMap<>();
+		for (int id : hideRoofIds)
+		{
+			opacities.put(id, opacity);
+		}
+		return opacities;
 	}
 
 	private void preSceneDrawToplevel(Scene scene,
@@ -1013,6 +1035,8 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 
 		glUniform4i(uniEntityTint, 0, 0, 0, 0);
 
+		glUniform1f(uniOpacity, 1f);
+
 		// Bind uniforms
 		glUniformBlockBinding(glProgram, uniBlockMain, 0);
 		glUniform1i(uniTextures, 1); // texture sampler array is bound to texture1
@@ -1125,7 +1149,7 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 		}
 
 		int offset = scene.getWorldViewId() == WorldView.TOPLEVEL ? (SCENE_OFFSET >> 3) : 0;
-		z.renderOpaque(zx - offset, zz - offset, ctx.minLevel, ctx.level, ctx.maxLevel, ctx.hideRoofIds);
+		z.renderOpaque(zx - offset, zz - offset, ctx.minLevel, ctx.level, ctx.maxLevel, ctx.roofOpacities);
 
 		checkGLErrors();
 	}
@@ -1158,8 +1182,10 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 			z.multizoneLocs(scene, zx - offset, zz - offset, ctx.cameraX, ctx.cameraZ, ctx.zones);
 		}
 
+		z.renderTranslucentRoofs(zx - offset, zz - offset, ctx.minLevel, ctx.level, ctx.maxLevel, level, ctx.roofOpacities);
+
 		RenderThread rt = rts[0];
-		z.renderAlpha(rt.modelUploader, zx - offset, zz - offset, cameraYaw, cameraPitch, ctx.minLevel, ctx.level, ctx.maxLevel, level, ctx.hideRoofIds, !close || (scene.getOverrideAmount() > 0));
+		z.renderAlpha(rt.modelUploader, zx - offset, zz - offset, cameraYaw, cameraPitch, ctx.minLevel, ctx.level, ctx.maxLevel, level, ctx.roofOpacities, !close || (scene.getOverrideAmount() > 0));
 
 		checkGLErrors();
 	}

@@ -28,6 +28,8 @@ import net.runelite.client.config.Config;
 import net.runelite.client.config.ConfigGroup;
 import net.runelite.client.config.ConfigItem;
 import net.runelite.client.config.ConfigSection;
+import net.runelite.client.config.Range;
+import net.runelite.client.config.Units;
 
 @ConfigGroup(RoofRemovalConfig.CONFIG_GROUP)
 public interface RoofRemovalConfig extends Config
@@ -47,6 +49,13 @@ public interface RoofRemovalConfig extends Config
 		position = 1
 	)
 	String overridesSection = "overrides";
+
+	@ConfigSection(
+		name = "Appearance",
+		description = "How removed roofs are displayed. Requires the GPU plugin.",
+		position = 2
+	)
+	String appearanceSection = "appearance";
 
 	@ConfigItem(
 		keyName = "removePosition",
@@ -101,5 +110,20 @@ public interface RoofRemovalConfig extends Config
 	default boolean overridePOH()
 	{
 		return false;
+	}
+
+	@Range(max = 100)
+	@Units(Units.PERCENT)
+	@ConfigItem(
+		keyName = "roofOpacity",
+		name = "Roof opacity",
+		description = "Opacity of removed roofs. 0% hides them completely, 100% leaves them fully visible.<br>"
+			+ "Requires the GPU plugin.",
+		section = appearanceSection,
+		position = 0
+	)
+	default int roofOpacity()
+	{
+		return 0;
 	}
 }
