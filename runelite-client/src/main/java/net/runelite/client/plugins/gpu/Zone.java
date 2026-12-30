@@ -273,65 +273,64 @@ class Zone
 	}
 
 	/**
-	 * Draw the opaque geometry of the translucent roofs on a level. This has to be drawn with the alpha geometry,
-	 * after everything opaque, so that whatever is below the roof is visible through it.
+	 * Draw only the depth of the opaque geometry of translucent roofs. This has to be done for every zone prior to
+	 * {@link #renderRoofColor}, so that only the surface nearest to the camera is blended.
 	 */
-	void renderTranslucentRoofs(int zx, int zz, int minLevel, int currentLevel, int maxLevel, int level, Map<Integer, Float> roofOpacities)
+	void renderRoofDepth(int zx, int zz, int minLevel, int currentLevel, int maxLevel, Map<Integer, Float> roofOpacities)
 	{
-		if (roofOpacities.isEmpty() || level <= currentLevel || level < minLevel || level > maxLevel)
-		{
-			return;
-		}
-
-		int[] rids = this.rids[level];
-		int[] roofStart = this.roofStart[level];
-		int[] roofEnd = this.roofEnd[level];
-
 		drawOff.clear();
 		drawEnd.clear();
-		for (int roofIdx = 0; roofIdx < rids.length; ++roofIdx)
+		for (int level = Math.max(minLevel, currentLevel + 1); level <= maxLevel; ++level)
 		{
-			if (rids[roofIdx] > 0 && roofOpacities.getOrDefault(rids[roofIdx], 0f) > 0f)
+			int[] rids = this.rids[level];
+			for (int roofIdx = 0; roofIdx < rids.length; ++roofIdx)
 			{
-				pushRange(roofStart[roofIdx], roofEnd[roofIdx]);
+				if (rids[roofIdx] > 0 && roofOpacities.getOrDefault(rids[roofIdx], 0f) > 0f)
+				{
+					pushRange(roofStart[level][roofIdx], roofEnd[level][roofIdx]);
+				}
 			}
 		}
 		convertForDraw(VERT_SIZE);
 
-		if (drawOff.limit() == 0)
+		if (drawOff.limit() > 0)
 		{
-			return;
+			glUniform3i(uniBase, zx << 10, 0, zz << 10);
+			glBindVertexArray(glVao);
+			glMultiDrawArrays(GL_TRIANGLES, drawOff, drawEnd);
 		}
+	}
 
-		glUniform3i(uniBase, zx << 10, 0, zz << 10);
-		glBindVertexArray(glVao);
-
-		// The geometry isn't sorted, so first draw only the depth, and then only blend the faces nearest to the camera
-		glColorMask(false, false, false, false);
-		glMultiDrawArrays(GL_TRIANGLES, drawOff, drawEnd);
-		glColorMask(true, true, true, true);
-
-		glDepthMask(false);
-		glDepthFunc(GL_EQUAL);
-		for (int roofIdx = 0; roofIdx < rids.length; ++roofIdx)
+	/**
+	 * Blend the opaque geometry of translucent roofs. Requires the depth function to be GL_EQUAL.
+	 */
+	void renderRoofColor(int zx, int zz, int minLevel, int currentLevel, int maxLevel, Map<Integer, Float> roofOpacities)
+	{
+		boolean bound = false;
+		for (int level = Math.max(minLevel, currentLevel + 1); level <= maxLevel; ++level)
 		{
-			if (rids[roofIdx] <= 0)
+			int[] rids = this.rids[level];
+			for (int roofIdx = 0; roofIdx < rids.length; ++roofIdx)
 			{
-				continue;
-			}
+				float opacity = rids[roofIdx] > 0 ? roofOpacities.getOrDefault(rids[roofIdx], 0f) : 0f;
+				if (opacity <= 0f)
+				{
+					continue;
+				}
 
-			float opacity = roofOpacities.getOrDefault(rids[roofIdx], 0f);
-			if (opacity > 0f)
-			{
-				int start = roofStart[roofIdx] / (VERT_SIZE >> 2);
-				int end = roofEnd[roofIdx] / (VERT_SIZE >> 2);
+				if (!bound)
+				{
+					glUniform3i(uniBase, zx << 10, 0, zz << 10);
+					glBindVertexArray(glVao);
+					bound = true;
+				}
+
+				int start = roofStart[level][roofIdx] / (VERT_SIZE >> 2);
+				int end = roofEnd[level][roofIdx] / (VERT_SIZE >> 2);
 				glUniform1f(uniOpacity, opacity);
 				glDrawArrays(GL_TRIANGLES, start, end - start);
 			}
 		}
-		glUniform1f(uniOpacity, 1f);
-		glDepthFunc(GL_GREATER);
-		glDepthMask(true);
 	}
 
 	private static void pushRange(int start, int end)
@@ -590,7 +589,10 @@ class Zone
 		alphaModels.sort(alphaModelComparator);
 	}
 
-	void renderAlpha(ModelUploader mu, int zx, int zz, int cyaw, int cpitch, int minLevel, int currentLevel, int maxLevel, int level, Map<Integer, Float> roofOpacities, boolean useStaticUnsorted)
+	/**
+	 * @param roofs whether to draw only the models on translucent roofs, or only the models which aren't
+	 */
+	void renderAlpha(ModelUploader mu, int zx, int zz, int cyaw, int cpitch, int minLevel, int currentLevel, int maxLevel, int level, Map<Integer, Float> roofOpacities, boolean roofs, boolean useStaticUnsorted)
 	{
 		drawOff.clear();
 		drawEnd.clear();
@@ -619,7 +621,7 @@ class Zone
 			}
 
 			float opacity = level <= currentLevel ? 1f : roofOpacities.getOrDefault((int) m.rid, 1f);
-			if (opacity <= 0f)
+			if (opacity <= 0f || (opacity < 1f) != roofs)
 			{
 				continue;
 			}

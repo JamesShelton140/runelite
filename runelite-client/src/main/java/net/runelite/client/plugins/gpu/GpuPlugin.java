@@ -36,7 +36,9 @@ import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -205,6 +207,8 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 		private int minLevel, level, maxLevel;
 		private final RoofOpacityTracker roofOpacityTracker = new RoofOpacityTracker();
 		private Map<Integer, Float> roofOpacities = Map.of(); // opacity of each roof which is not fully visible
+		private boolean translucentRoofs; // whether any of roofOpacities are visible
+		private final List<int[]> roofZones = new ArrayList<>(); // zones drawn this frame, back to front
 
 		SceneContext(int sizeX, int sizeZ)
 		{
@@ -866,6 +870,8 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 		ctx.maxLevel = maxLevel;
 		ctx.roofOpacities = ctx.roofOpacityTracker.update(hideRoofIds, roofRenderSettings.getHiddenOpacity(),
 			TimeUnit.MILLISECONDS.toNanos(roofRenderSettings.getRestoreDelay()), roofRenderSettings.isFadeIn(), System.nanoTime());
+		ctx.translucentRoofs = ctx.roofOpacities.values().stream().anyMatch(o -> o > 0f);
+		ctx.roofZones.clear();
 
 		if (scene.getWorldViewId() == WorldView.TOPLEVEL)
 		{
@@ -1161,22 +1167,79 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 		}
 
 		int offset = scene.getWorldViewId() == WorldView.TOPLEVEL ? (SCENE_OFFSET >> 3) : 0;
-		int dx = ctx.cameraX - ((zx - offset) << 10);
-		int dz = ctx.cameraZ - ((zz - offset) << 10);
-		boolean close = dx * dx + dz * dz < ALPHA_ZSORT_CLOSE * ALPHA_ZSORT_CLOSE;
+		boolean close = isZoneClose(ctx, zx - offset, zz - offset);
 
 		if (level == 0)
 		{
+			if (ctx.translucentRoofs)
+			{
+				ctx.roofZones.add(new int[]{zx, zz});
+			}
+
 			z.alphaSort(zx - offset, zz - offset, ctx.cameraX, ctx.cameraY, ctx.cameraZ);
 			z.multizoneLocs(scene, zx - offset, zz - offset, ctx.cameraX, ctx.cameraZ, ctx.zones);
 		}
 
-		z.renderTranslucentRoofs(zx - offset, zz - offset, ctx.minLevel, ctx.level, ctx.maxLevel, level, ctx.roofOpacities);
-
 		RenderThread rt = rts[0];
-		z.renderAlpha(rt.modelUploader, zx - offset, zz - offset, cameraYaw, cameraPitch, ctx.minLevel, ctx.level, ctx.maxLevel, level, ctx.roofOpacities, !close || (scene.getOverrideAmount() > 0));
+		z.renderAlpha(rt.modelUploader, zx - offset, zz - offset, cameraYaw, cameraPitch, ctx.minLevel, ctx.level, ctx.maxLevel, level, ctx.roofOpacities, false, !close || (scene.getOverrideAmount() > 0));
 
 		checkGLErrors();
+	}
+
+	/**
+	 * Draw translucent roofs over the rest of the scene. Everything on the removed floors is treated as a single
+	 * object, where only the surface nearest to the camera is visible, so that the interior isn't visible through the roof.
+	 */
+	private void drawTranslucentRoofs(SceneContext ctx, Scene scene)
+	{
+		if (ctx.roofZones.isEmpty())
+		{
+			return;
+		}
+
+		// drawing sub scenes resets these
+		glUniformMatrix4fv(uniEntityProj, false, ctx.projection);
+		glUniform4i(uniEntityTint, scene.getOverrideHue(), scene.getOverrideSaturation(), scene.getOverrideLuminance(), scene.getOverrideAmount());
+
+		int offset = scene.getWorldViewId() == WorldView.TOPLEVEL ? (SCENE_OFFSET >> 3) : 0;
+
+		glColorMask(false, false, false, false);
+		for (int[] pos : ctx.roofZones)
+		{
+			ctx.zones[pos[0]][pos[1]].renderRoofDepth(pos[0] - offset, pos[1] - offset, ctx.minLevel, ctx.level, ctx.maxLevel, ctx.roofOpacities);
+		}
+		glColorMask(true, true, true, true);
+
+		glDepthMask(false);
+		glDepthFunc(GL_EQUAL);
+		for (int[] pos : ctx.roofZones)
+		{
+			ctx.zones[pos[0]][pos[1]].renderRoofColor(pos[0] - offset, pos[1] - offset, ctx.minLevel, ctx.level, ctx.maxLevel, ctx.roofOpacities);
+		}
+		glUniform1f(uniOpacity, 1f);
+		glDepthFunc(GL_GREATER);
+		glDepthMask(true);
+
+		// windows, etc. These are tested against the depth of the roofs, so any inside of the building are not visible
+		for (int level = ctx.level + 1; level <= ctx.maxLevel; ++level)
+		{
+			for (int[] pos : ctx.roofZones)
+			{
+				int zx = pos[0] - offset, zz = pos[1] - offset;
+				ctx.zones[pos[0]][pos[1]].renderAlpha(rts[0].modelUploader, zx, zz, cameraYaw, cameraPitch,
+					ctx.minLevel, ctx.level, ctx.maxLevel, level, ctx.roofOpacities, true,
+					!isZoneClose(ctx, zx, zz) || scene.getOverrideAmount() > 0);
+			}
+		}
+
+		ctx.roofZones.clear();
+	}
+
+	private static boolean isZoneClose(SceneContext ctx, int zx, int zz)
+	{
+		int dx = ctx.cameraX - (zx << 10);
+		int dz = ctx.cameraZ - (zz << 10);
+		return dx * dx + dz * dz < ALPHA_ZSORT_CLOSE * ALPHA_ZSORT_CLOSE;
 	}
 
 	@Override
@@ -1204,6 +1267,9 @@ public class GpuPlugin extends Plugin implements DrawCallbacks
 		}
 		else if (pass == DrawCallbacks.PASS_ALPHA)
 		{
+			// this uses the temporary alpha models, so has to be before they are removed
+			drawTranslucentRoofs(ctx, scene);
+
 			for (int x = 0; x < ctx.sizeX; ++x)
 			{
 				for (int z = 0; z < ctx.sizeZ; ++z)
